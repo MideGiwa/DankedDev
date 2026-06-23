@@ -1,0 +1,34 @@
+databases:
+  - name: danked-db
+    databaseName: online_judge
+    user: danked
+    plan: free
+
+services:
+  - type: web
+    name: danked-api
+    env: go
+    buildCommand: go build -o api main.go
+    startCommand: ./api
+    plan: free
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: danked-db
+          property: connectionString
+      - key: REDIS_URL
+        sync: false # You will provide this manually in the dashboard
+
+  - type: worker
+    name: danked-worker
+    env: go
+    buildCommand: go build -o worker_exec ./worker/main.go
+    startCommand: ./worker_exec
+    plan: free
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: danked-db
+          property: connectionString
+      - key: REDIS_URL
+        sync: false
