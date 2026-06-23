@@ -124,6 +124,12 @@ func main() {
 		r.Post("/problems/{id}/start", h.StartProblemHandler)
 	})
 
+	r.Get("/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(`{"message": "Online Judge API is running properly."}`))
+	})
+
 	r.Get("/ws", h.WebSocketHandler)
 
 	port := os.Getenv("PORT")
