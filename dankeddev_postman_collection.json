@@ -1,0 +1,299 @@
+{
+  "info": {
+    "name": "DankedDev API",
+    "description": "# Online Judge API\n\nThis collection contains all the necessary endpoints for interacting with the DankedDev Online Judge API.\n\n### Authentication\nMost endpoints require authentication. To authenticate:\n1. Use the **Register User** endpoint to create an account.\n2. Use the **Login User** endpoint to authenticate.\n3. The test scripts attached to the Login endpoint will automatically save your `token` and `user_id` as collection variables. Subsequent requests will automatically inject this token.\n\n### WebSocket Executions\nCode submission executions are processed asynchronously. When you hit the **Submit Code** endpoint, you will immediately receive a `session_id`. You must open a WebSocket connection to the `/ws` route to listen for the final execution results.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "https://danked-api.onrender.com",
+      "type": "string"
+    },
+    {
+      "key": "token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "user_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "problem_id",
+      "value": "00000000-0000-0000-0000-000000000000",
+      "type": "string"
+    },
+    {
+      "key": "session_id",
+      "value": "00000000-0000-0000-0000-000000000000",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Authentication",
+      "description": "Endpoints related to user registration and authentication.",
+      "item": [
+        {
+          "name": "Register User",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"johndoe\",\n  \"email\": \"john@example.com\",\n  \"password\": \"securepassword123\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/register",
+              "host": ["{{base_url}}"],
+              "path": ["register"]
+            },
+            "description": "Creates a new user account. Passwords must be at least 6 characters long."
+          },
+          "response": [
+            {
+              "name": "Successful Registration",
+              "originalRequest": {
+                "method": "POST",
+                "header": [{"key": "Content-Type", "value": "application/json"}],
+                "body": {"mode": "raw", "raw": "{\n  \"username\": \"johndoe\",\n  \"email\": \"john@example.com\",\n  \"password\": \"securepassword123\"\n}"},
+                "url": {"raw": "{{base_url}}/register", "host": ["{{base_url}}"], "path": ["register"]}
+              },
+              "status": "Created",
+              "code": 201,
+              "body": "{\n    \"message\": \"User registered successfully\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Login User",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var jsonData = pm.response.json();",
+                  "if (jsonData.token) {",
+                  "    pm.collectionVariables.set(\"token\", jsonData.token);",
+                  "    pm.collectionVariables.set(\"user_id\", jsonData.user_id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"john@example.com\",\n  \"password\": \"securepassword123\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/login",
+              "host": ["{{base_url}}"],
+              "path": ["login"]
+            },
+            "description": "Authenticates a user and returns a JWT token. The returned token is automatically saved to Postman's collection variables."
+          },
+          "response": [
+            {
+              "name": "Successful Login",
+              "originalRequest": {
+                "method": "POST",
+                "header": [{"key": "Content-Type", "value": "application/json"}],
+                "body": {"mode": "raw", "raw": "{\n  \"email\": \"john@example.com\",\n  \"password\": \"securepassword123\"\n}"},
+                "url": {"raw": "{{base_url}}/login", "host": ["{{base_url}}"], "path": ["login"]}
+              },
+              "status": "OK",
+              "code": 200,
+              "body": "{\n    \"token\": \"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...\",\n    \"user_id\": \"123e4567-e89b-12d3-a456-426614174000\"\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. Problems",
+      "description": "Endpoints to interact with coding problems and leaderboards.",
+      "item": [
+        {
+          "name": "Get All Problems",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/problems",
+              "host": ["{{base_url}}"],
+              "path": ["problems"]
+            },
+            "description": "Retrieves a paginated list of all available coding problems."
+          }
+        },
+        {
+          "name": "Get Problem By ID",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/problems/{{problem_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["problems", "{{problem_id}}"]
+            },
+            "description": "Retrieves the full details (description, templates, limits) for a specific coding problem."
+          }
+        },
+        {
+          "name": "Get Leaderboard",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/leaderboard/{{problem_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["leaderboard", "{{problem_id}}"]
+            },
+            "description": "Retrieves the leaderboard for a specific problem, ordered by fastest execution time and lowest memory usage."
+          }
+        },
+        {
+          "name": "Start Problem",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/problems/{{problem_id}}/start",
+              "host": ["{{base_url}}"],
+              "path": ["problems", "{{problem_id}}", "start"]
+            },
+            "description": "Registers the timestamp when a user started a problem. This is used to calculate the 'Solve Time' later on. Requires Authentication."
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Submissions",
+      "description": "Endpoints for submitting code and viewing past execution history.",
+      "item": [
+        {
+          "name": "Submit Code",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var jsonData = pm.response.json();",
+                  "if (jsonData.session_id) {",
+                  "    pm.collectionVariables.set(\"session_id\", jsonData.session_id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"print('Hello World')\",\n  \"language\": \"python\",\n  \"problem_id\": \"{{problem_id}}\",\n  \"user_id\": \"{{user_id}}\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/submit",
+              "host": ["{{base_url}}"],
+              "path": ["submit"]
+            },
+            "description": "Submits code for asynchronous execution. The API will respond immediately with a `session_id`. You must use this `session_id` to open a WebSocket connection to receive the final execution results."
+          },
+          "response": [
+            {
+              "name": "Accepted Submission",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {"key": "Content-Type", "value": "application/json"},
+                  {"key": "Authorization", "value": "Bearer {{token}}"}
+                ],
+                "body": {"mode": "raw", "raw": "{\n  \"code\": \"print('Hello World')\",\n  \"language\": \"python\",\n  \"problem_id\": \"{{problem_id}}\",\n  \"user_id\": \"{{user_id}}\"\n}"},
+                "url": {"raw": "{{base_url}}/submit", "host": ["{{base_url}}"], "path": ["submit"]}
+              },
+              "status": "Accepted",
+              "code": 202,
+              "body": "{\n    \"session_id\": \"abc12345-e89b-12d3-a456-426614174222\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Get Submission History",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/history",
+              "host": ["{{base_url}}"],
+              "path": ["history"]
+            },
+            "description": "Retrieves the authenticated user's past code submissions, including their status (Accepted, Wrong Answer, etc.), memory usage, and runtime."
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Real-Time",
+      "description": "WebSocket endpoint for real-time execution results.",
+      "item": [
+        {
+          "name": "WebSocket Connection",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/ws?session_id={{session_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["ws"],
+              "query": [
+                {
+                  "key": "session_id",
+                  "value": "{{session_id}}",
+                  "description": "The session ID returned from the POST /submit endpoint."
+                }
+              ]
+            },
+            "description": "**Important Note**: Postman HTTP requests cannot initiate a true WebSocket connection to receive events. \n\nTo test WebSockets in Postman:\n1. Click 'New' (top left) -> 'WebSocket Request'.\n2. Enter the URL: `ws://localhost:8080/ws?session_id={{session_id}}`\n3. Click Connect.\n\nOnce connected, the server will stream the execution results (`Accepted`, `Wrong Answer`, etc.) to this socket once the background worker finishes."
+          }
+        }
+      ]
+    }
+  ]
+}
