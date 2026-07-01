@@ -145,6 +145,28 @@ func (h *Handler) WebSocketHandler(w http.ResponseWriter, r *http.Request) {
 
 	h.Logger.Info("WebSocket successfully subscribed to execution results", map[string]interface{}{"session_id": sessionID})
 
+	// Race Condition Fix: Check the Database directly in case the worker finished instantly
+	var submission models.Submission
+	if err := h.DB.First(&submission, "id = ?", sessionID).Error; err == nil {
+		if submission.Status != "Pending" {
+			h.Logger.Info("Execution finished before WebSocket connected. Using DB state.", map[string]interface{}{"session_id": sessionID})
+			
+			result := map[string]interface{}{
+				"status": submission.Status,
+			}
+			if submission.RuntimeMs != nil {
+				result["runtime_ms"] = *submission.RuntimeMs
+			}
+			if submission.ErrorMessage != nil {
+				result["error"] = *submission.ErrorMessage
+			}
+			
+			payloadBytes, _ := json.Marshal(result)
+			conn.WriteMessage(websocket.TextMessage, payloadBytes)
+			return
+		}
+	}
+
 	// Wait for the message from Redis
 	msg, err := pubsub.ReceiveMessage(ctx)
 	if err != nil {
