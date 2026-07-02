@@ -2,72 +2,148 @@ package main
 
 import (
 	"encoding/json"
+	"log"
 	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
 
 	"DankDev/models"
-
-	"github.com/google/uuid"
-	"github.com/midegiwa/snitch"
-	"github.com/midegiwa/snitch/config"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
+// LeetCodeExample maps to the "examples" array in the JSON file
+type LeetCodeExample struct {
+	ExampleText string `json:"example_text"`
+}
+
+// LeetCodeProblem maps to the root structure of the JSON file
+type LeetCodeProblem struct {
+	Title        string            `json:"title"`
+	Difficulty   string            `json:"difficulty"`
+	Description  string            `json:"description"`
+	Examples     []LeetCodeExample `json:"examples"`
+	CodeSnippets map[string]string `json:"code_snippets"`
+}
+
 func main() {
-	cfg := config.LoggerConfig{
-		Level:       "info",
-		ServiceName: "online-judge-seeder",
-		Transports: config.TransportsConfig{
-			Console: true,
-		},
+	// 1. Connect to the database
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		// Fallback to local default if not provided
+		dsn = "host=localhost user=postgres password=postgres dbname=danked-db port=5432 sslmode=disable"
 	}
 
-	logger, err := snitch.InitLogger(cfg)
-	if err != nil {
-		panic(err)
-	}
-
-	dsn := "host=localhost user=postgres password=password dbname=online_judge port=5432 sslmode=disable TimeZone=UTC"
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
 	if err != nil {
-		logger.Error("Failed to connect to database", map[string]interface{}{"error": err.Error()})
-		os.Exit(1)
+		log.Fatalf("Failed to connect to database: %v", err)
 	}
 
-	db.AutoMigrate(&models.User{}, &models.Problem{})
-
-	// 1. Create a dummy user
-	user := models.User{
-		ID:           uuid.MustParse("00000000-0000-0000-0000-000000000001"),
-		Username:     "frontend_user",
-		Email:        "frontend@example.com",
-		PasswordHash: "hashedpassword",
+	// 2. Ensure the tables exist
+	err = db.AutoMigrate(&models.Problem{}, &models.TestCase{})
+	if err != nil {
+		log.Fatalf("Failed to migrate tables: %v", err)
 	}
-	db.FirstOrCreate(&user, models.User{ID: user.ID})
 
-	templatesMap := map[string]string{
-		"javascript": "const fs = require('fs');\nconst input = fs.readFileSync(0, 'utf-8').trim();\n// Input is a single string. Parse it as needed.\n// For Two Sum: input might be '2,7,11,15|9'\n\nfunction twoSum(nums, target) {\n    // Write your logic here\n    return [];\n}\n\n// Example test runner (adjust based on input format):\n// const parts = input.split('|');\n// const nums = parts[0].split(',').map(Number);\n// const target = Number(parts[1]);\n// console.log(twoSum(nums, target).join(','));",
-		"python": "import sys\ninput_data = sys.stdin.read().strip()\n\ndef two_sum(nums, target):\n    # Write your logic here\n    return []\n\n# Example test runner:\n# parts = input_data.split('|')\n# if len(parts) == 2:\n#     nums = list(map(int, parts[0].split(',')))\n#     target = int(parts[1])\n#     res = two_sum(nums, target)\n#     print(','.join(map(str, res)))",
-		"go": "package main\nimport (\n\t\"fmt\"\n\t\"io\"\n\t\"os\"\n)\n\nfunc twoSum(nums []int, target int) []int {\n\t// Write your logic here\n\treturn nil\n}\n\nfunc main() {\n\tb, _ := io.ReadAll(os.Stdin)\n\t// Parse input string from b and call twoSum\n\tfmt.Println(string(b))\n}",
-		"java": "import java.util.Scanner;\n\npublic class Main {\n    public static int[] twoSum(int[] nums, int target) {\n        // Write your logic here\n        return new int[]{};\n    }\n\n    public static void main(String[] args) {\n        Scanner scanner = new Scanner(System.in);\n        if(scanner.hasNext()) {\n            String input = scanner.useDelimiter(\"\\\\A\").next();\n            // Parse input string and call twoSum\n            System.out.println(input);\n        }\n    }\n}",
-		"cpp": "#include <iostream>\n#include <string>\n#include <vector>\nusing namespace std;\n\nvector<int> twoSum(vector<int>& nums, int target) {\n    // Write your logic here\n    return {};\n}\n\nint main() {\n    string input;\n    if (getline(cin, input, '\\0')) {\n        // Parse input string and call twoSum\n        cout << input << endl;\n    }\n    return 0;\n}",
+	// 3. Define the 10 problems to extract from the cloned repo
+	problemFiles := []string{
+		"0001-two-sum.json",
+		"0020-valid-parentheses.json",
+		"0070-climbing-stairs.json",
+		"0121-best-time-to-buy-and-sell-stock.json",
+		"0003-longest-substring-without-repeating-characters.json",
+		"0011-container-with-most-water.json",
+		"0033-search-in-rotated-sorted-array.json",
+		"0200-number-of-islands.json",
+		"0004-median-of-two-sorted-arrays.json",
+		"0051-n-queens.json",
 	}
-	templatesJSON, _ := json.Marshal(templatesMap)
 
-	// 2. Create a dummy problem
-	problem := models.Problem{
-		ID:            uuid.MustParse("00000000-0000-0000-0000-000000000002"),
-		Title:         "Two Sum",
-		Description:   "Given an array of integers `nums` and an integer `target`, return indices of the two numbers such that they add up to `target`.\n\nYou may assume that each input would have exactly one solution, and you may not use the same element twice.\n\nYou can return the answer in any order.\n\n**Example 1:**\n```\nInput: nums = [2,7,11,15], target = 9\nOutput: [0,1]\nExplanation: Because nums[0] + nums[1] == 9, we return [0, 1].\n```",
-		Difficulty:    "Easy",
-		TimeLimitMs:   1000,
-		MemoryLimitMb: 64,
-		Templates:     templatesJSON,
+	baseDir := filepath.Join("tmp", "leetcode-problems", "problems")
+
+	// 4. Regex parsers to extract standard I/O from LeetCode's human-readable strings
+	// Matches: "Input: {input}\nOutput: {output}\n"
+	ioRegex := regexp.MustCompile(`(?s)Input:\s*(.*?)\nOutput:\s*(.*?)(?:\n|$)`)
+	// Matches variable assignments like "nums = " or "target = "
+	varAssignmentRegex := regexp.MustCompile(`[a-zA-Z0-9_]+\s*=\s*`)
+
+	log.Println("Starting database seed...")
+
+	for _, filename := range problemFiles {
+		path := filepath.Join(baseDir, filename)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			log.Printf("⚠️ Failed to read %s: %v", filename, err)
+			continue
+		}
+
+		var lcp LeetCodeProblem
+		if err := json.Unmarshal(data, &lcp); err != nil {
+			log.Printf("⚠️ Failed to parse %s: %v", filename, err)
+			continue
+		}
+
+		// Convert CodeSnippets map to raw JSON bytes for our Templates column
+		templatesJSON, _ := json.Marshal(lcp.CodeSnippets)
+
+		// Create the DankedDev problem record
+		problem := models.Problem{
+			Title:         lcp.Title,
+			Description:   lcp.Description,
+			Difficulty:    lcp.Difficulty,
+			TimeLimitMs:   2000,
+			MemoryLimitMb: 128,
+			Templates:     templatesJSON,
+		}
+
+		if err := db.Create(&problem).Error; err != nil {
+			log.Printf("❌ Failed to insert problem %s: %v", lcp.Title, err)
+			continue
+		}
+
+		log.Printf("✅ Inserted problem: %s", problem.Title)
+
+		// Process and insert TestCases
+		for i, ex := range lcp.Examples {
+			matches := ioRegex.FindStringSubmatch(ex.ExampleText)
+			if len(matches) < 3 {
+				continue // No matching Input/Output structure found
+			}
+
+			rawInput := matches[1]
+			rawOutput := matches[2]
+
+			/* 
+			 * Clean the input data for Standard I/O usage.
+			 * Example raw: "nums = [2,7,11,15], target = 9"
+			 * 1. Remove assignments -> "[2,7,11,15], 9"
+			 * 2. Replace comma+space with newline -> "[2,7,11,15]\n9"
+			 */
+			cleanInput := varAssignmentRegex.ReplaceAllString(rawInput, "")
+			cleanInput = strings.ReplaceAll(cleanInput, ", ", "\n")
+			cleanInput = strings.TrimSpace(cleanInput)
+			
+			rawOutput = strings.TrimSpace(rawOutput)
+
+			tc := models.TestCase{
+				ProblemID:      problem.ID,
+				InputData:      cleanInput,
+				ExpectedOutput: rawOutput,
+				IsHidden:       i > 0, // First example is public, the rest are hidden test cases
+			}
+
+			if err := db.Create(&tc).Error; err != nil {
+				log.Printf("  -> ❌ Failed to insert test case for %s: %v", lcp.Title, err)
+			} else {
+				visibility := "Hidden"
+				if !tc.IsHidden {
+					visibility = "Public"
+				}
+				log.Printf("  -> ✅ Added %s TestCase", visibility)
+			}
+		}
 	}
-	db.Where(models.Problem{ID: problem.ID}).Assign(problem).FirstOrCreate(&problem)
-
-	logger.Info("Database Seeded with Deterministic UUIDs Successfully!", map[string]interface{}{
-		"user_id":    user.ID.String(),
-		"problem_id": problem.ID.String(),
-	})
+	
+	log.Println("🎉 Seeding complete!")
 }

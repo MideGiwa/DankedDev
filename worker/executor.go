@@ -26,11 +26,13 @@ type ExecutorProcessor struct {
 }
 
 type ExecutionResult struct {
-	Status    string  `json:"status"`
-	RuntimeMs int     `json:"runtime_ms,omitempty"`
-	MemoryMb  *int    `json:"memory_mb,omitempty"`
-	Output    string  `json:"output,omitempty"`
-	Error     *string `json:"error,omitempty"`
+	Status          string  `json:"status"`
+	RuntimeMs       int     `json:"runtime_ms,omitempty"`
+	MemoryKb        *int    `json:"memory_kb,omitempty"`
+	Output          string  `json:"output,omitempty"`
+	Error           *string `json:"error,omitempty"`
+	TestCasesPassed *int    `json:"test_cases_passed,omitempty"`
+	TestCasesTotal  *int    `json:"test_cases_total,omitempty"`
 }
 
 type LanguageConfig struct {
@@ -93,22 +95,25 @@ func (p *ExecutorProcessor) ProcessCodeExecution(ctx context.Context, t *asynq.T
 
 	langConfig, exists := langConfigs[req.Language]
 	if !exists {
-		return p.updateAndPublish(ctx, &submission, "Language Not Supported", 0, nil, nil, fmt.Errorf("unsupported language: %s", req.Language))
+		return p.updateAndPublish(ctx, &submission, "Language Not Supported", 0, 0, 0, 0, nil, nil, fmt.Errorf("unsupported language: %s", req.Language))
 	}
 
 	var problem models.Problem
 	if err := p.DB.Where("id = ?", submission.ProblemID).First(&problem).Error; err != nil {
-		return p.updateAndPublish(ctx, &submission, "Internal Error", 0, nil, nil, fmt.Errorf("problem not found in DB"))
+		return p.updateAndPublish(ctx, &submission, "Internal Error", 0, 0, 0, 0, nil, nil, fmt.Errorf("problem not found in DB"))
 	}
 
 	var testCases []models.TestCase
 	if err := p.DB.Where("problem_id = ?", submission.ProblemID).Find(&testCases).Error; err != nil {
-		return p.updateAndPublish(ctx, &submission, "Internal Error", 0, nil, nil, fmt.Errorf("failed to fetch test cases: %v", err))
+		return p.updateAndPublish(ctx, &submission, "Internal Error", 0, 0, 0, 0, nil, nil, fmt.Errorf("failed to fetch test cases: %v", err))
 	}
 
 	if len(testCases) == 0 {
-		return p.updateAndPublish(ctx, &submission, "Internal Error", 0, nil, nil, fmt.Errorf("no test cases found for problem"))
+		return p.updateAndPublish(ctx, &submission, "Internal Error", 0, 0, 0, 0, nil, nil, fmt.Errorf("no test cases found for problem"))
 	}
+
+	totalTestCases := len(testCases)
+	testCasesPassed := 0
 
 	maxRuntimeMs := 0
 	var finalOutput string
@@ -116,13 +121,13 @@ func (p *ExecutorProcessor) ProcessCodeExecution(ctx context.Context, t *asynq.T
 	for i, tc := range testCases {
 		tmpDir, err := os.MkdirTemp("", "exec_")
 		if err != nil {
-			return p.updateAndPublish(ctx, &submission, "Internal Error", 0, nil, nil, fmt.Errorf("failed to create temp dir: %v", err))
+			return p.updateAndPublish(ctx, &submission, "Internal Error", 0, 0, testCasesPassed, totalTestCases, nil, nil, fmt.Errorf("failed to create temp dir: %v", err))
 		}
 
 		filePath := filepath.Join(tmpDir, langConfig.Filename)
 		if err := os.WriteFile(filePath, []byte(req.Code), 0644); err != nil {
 			os.RemoveAll(tmpDir)
-			return p.updateAndPublish(ctx, &submission, "Internal Error", 0, nil, nil, fmt.Errorf("failed to write code file: %v", err))
+			return p.updateAndPublish(ctx, &submission, "Internal Error", 0, 0, testCasesPassed, totalTestCases, nil, nil, fmt.Errorf("failed to write code file: %v", err))
 		}
 
 		memoryFlag := fmt.Sprintf("--memory=%dm", problem.MemoryLimitMb)
@@ -155,7 +160,7 @@ func (p *ExecutorProcessor) ProcessCodeExecution(ctx context.Context, t *asynq.T
 
 		if timeoutCtx.Err() == context.DeadlineExceeded {
 			os.RemoveAll(tmpDir)
-			return p.updateAndPublish(ctx, &submission, "Time Limit Exceeded", int(runtime.Milliseconds()), nil, nil, nil)
+			return p.updateAndPublish(ctx, &submission, "Time Limit Exceeded", int(runtime.Milliseconds()), 0, testCasesPassed, totalTestCases, nil, nil, nil)
 		}
 
 		os.RemoveAll(tmpDir)
@@ -173,7 +178,15 @@ func (p *ExecutorProcessor) ProcessCodeExecution(ctx context.Context, t *asynq.T
 			if strings.Contains(err.Error(), "killed") {
 				status = "Time Limit Exceeded"
 			}
-			return p.updateAndPublish(ctx, &submission, status, maxRuntimeMs, &stdoutStr, &stderrStr, nil)
+			errToReport := stderrStr
+			if errToReport == "" {
+				if stdoutStr != "" {
+					errToReport = stdoutStr
+				} else {
+					errToReport = err.Error()
+				}
+			}
+			return p.updateAndPublish(ctx, &submission, status, maxRuntimeMs, 0, testCasesPassed, totalTestCases, &stdoutStr, &errToReport, nil)
 		}
 
 		expected := strings.TrimSpace(tc.ExpectedOutput)
@@ -181,13 +194,14 @@ func (p *ExecutorProcessor) ProcessCodeExecution(ctx context.Context, t *asynq.T
 
 		if expected != actual {
 			errMsg := fmt.Sprintf("Failed Test Case #%d\nInput:\n%s\nExpected:\n%s\nGot:\n%s", i+1, tc.InputData, expected, actual)
-			return p.updateAndPublish(ctx, &submission, "Wrong Answer", maxRuntimeMs, &stdoutStr, &errMsg, nil)
+			return p.updateAndPublish(ctx, &submission, "Wrong Answer", maxRuntimeMs, 0, testCasesPassed, totalTestCases, &stdoutStr, &errMsg, nil)
 		}
-
+		
+		testCasesPassed++
 		finalOutput = stdoutStr
 	}
 
-	return p.updateAndPublish(ctx, &submission, "Accepted", maxRuntimeMs, &finalOutput, nil, nil)
+	return p.updateAndPublish(ctx, &submission, "Accepted", maxRuntimeMs, 0, testCasesPassed, totalTestCases, &finalOutput, nil, nil)
 }
 
 func (p *ExecutorProcessor) updateAndPublish(
@@ -195,6 +209,9 @@ func (p *ExecutorProcessor) updateAndPublish(
 	submission *models.Submission, 
 	status string, 
 	runtimeMs int, 
+	memoryKb int,
+	testCasesPassed int,
+	testCasesTotal int,
 	output *string, 
 	errMsg *string,
 	internalErr error,
@@ -207,6 +224,7 @@ func (p *ExecutorProcessor) updateAndPublish(
 
 	submission.Status = status
 	submission.RuntimeMs = &runtimeMs
+	submission.MemoryKb = &memoryKb
 	
 	if errMsg != nil {
 		submission.ErrorMessage = errMsg
@@ -217,8 +235,11 @@ func (p *ExecutorProcessor) updateAndPublish(
 	}
 
 	result := ExecutionResult{
-		Status:    status,
-		RuntimeMs: runtimeMs,
+		Status:          status,
+		RuntimeMs:       runtimeMs,
+		MemoryKb:        &memoryKb,
+		TestCasesPassed: &testCasesPassed,
+		TestCasesTotal:  &testCasesTotal,
 	}
 	if output != nil && *output != "" {
 		result.Output = *output

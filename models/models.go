@@ -45,7 +45,7 @@ type Submission struct {
 	Language     string    `gorm:"type:varchar(20);not null"` // e.g., "python"
 	Status       string    `gorm:"type:varchar(50);default:'Pending'"`
 	RuntimeMs    *int      // Pointer so it can be NULL while Pending
-	MemoryMb     *int      // Pointer so it can be NULL while Pending
+	MemoryKb     *int      // Changed from MemoryMb to MemoryKb
 	SolveTimeMs  *int64    // Time taken from viewing problem to submission in ms
 	ErrorMessage *string   `gorm:"type:text"`
 	SubmittedAt  time.Time `gorm:"autoCreateTime"`
