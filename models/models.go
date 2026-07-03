@@ -24,6 +24,8 @@ type Problem struct {
 	TimeLimitMs   int             `gorm:"default:1000;not null"`
 	MemoryLimitMb int             `gorm:"default:64;not null"`
 	Templates     json.RawMessage `gorm:"type:jsonb"`
+	Examples      json.RawMessage `gorm:"type:jsonb"`
+	Constraints   json.RawMessage `gorm:"type:jsonb"`
 	CreatedAt     time.Time
 	TestCases     []TestCase   `gorm:"foreignKey:ProblemID"`
 	Submissions   []Submission `gorm:"foreignKey:ProblemID"`
