@@ -12,8 +12,7 @@ import (
 
 func (h *Handler) GetProblemsHandler(w http.ResponseWriter, r *http.Request) {
 	var problems []models.Problem
-	// Select specifically excludes the TestCases so hidden data is not leaked
-	if err := h.DB.Select("id", "title", "description", "difficulty", "time_limit_ms", "memory_limit_mb", "templates", "created_at").Find(&problems).Error; err != nil {
+	if err := h.DB.Select("id", "title", "description", "difficulty", "time_limit_ms", "memory_limit_mb", "templates", "examples", "constraints", "created_at").Find(&problems).Error; err != nil {
 		h.Logger.Error("Failed to fetch problems", map[string]interface{}{"error": err.Error()})
 		http.Error(w, "Internal error", http.StatusInternalServerError)
 		return
