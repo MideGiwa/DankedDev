@@ -124,6 +124,9 @@ func main() {
 	r.Get("/problems/{id}", h.GetProblemByIDHandler)
 	r.Get("/leaderboard/{problem_id}", h.GetLeaderboardHandler)
 
+	// Temporary seeding route (can be deleted later)
+	r.Post("/seed", h.SeedDatabaseHandler)
+
 	// Protected routes
 	r.Group(func(r chi.Router) {
 		r.Use(authMw.RequireAuth)

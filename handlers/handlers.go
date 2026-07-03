@@ -184,3 +184,80 @@ func (h *Handler) WebSocketHandler(w http.ResponseWriter, r *http.Request) {
 	h.Logger.Info("Execution result successfully sent to client", map[string]interface{}{"session_id": sessionID})
 	// Connection closes organically after delivering the payload
 }
+
+// SeedDatabaseHandler is a temporary endpoint to seed the database
+func (h *Handler) SeedDatabaseHandler(w http.ResponseWriter, r *http.Request) {
+	h.Logger.Info("Starting database seed via API...", nil)
+
+	// Wipe existing data
+	h.DB.Exec("DELETE FROM test_cases")
+	h.DB.Exec("DELETE FROM problems")
+
+	// Read seed_data.json
+	data, err := os.ReadFile("scripts/seed_data.json")
+	if err != nil {
+		http.Error(w, "Failed to read seed_data.json: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	// Local struct for parsing
+	type SeedProblem struct {
+		Title         string          `json:"title"`
+		Difficulty    string          `json:"difficulty"`
+		Description   string          `json:"description"`
+		TimeLimitMs   int             `json:"time_limit_ms"`
+		MemoryLimitMb int             `json:"memory_limit_mb"`
+		Examples      json.RawMessage `json:"examples"`
+		TestCases     []struct {
+			Input          string `json:"input"`
+			ExpectedOutput string `json:"expected_output"`
+			IsHidden       bool   `json:"is_hidden"`
+		} `json:"test_cases"`
+	}
+
+	var problems []SeedProblem
+	if err := json.Unmarshal(data, &problems); err != nil {
+		http.Error(w, "Failed to parse JSON: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	templates := map[string]string{
+		"javascript": "const fs = require('fs');\n\nfunction solve() {\n    const input = fs.readFileSync('/dev/stdin', 'utf-8');\n    // Your code here\n}\n\nsolve();",
+		"python":     "import sys\n\ndef solve():\n    input_data = sys.stdin.read()\n    # Your code here\n\nif __name__ == '__main__':\n    solve()",
+		"go":         "package main\n\nimport (\n\t\"fmt\"\n\t\"io\"\n\t\"os\"\n)\n\nfunc main() {\n\tinput, _ := io.ReadAll(os.Stdin)\n\t// Your code here\n}",
+		"java":       "import java.util.Scanner;\n\npublic class Solution {\n    public static void main(String[] args) {\n        Scanner scanner = new Scanner(System.in);\n        // Your code here\n    }\n}",
+		"kotlin":     "import java.util.Scanner\n\nfun main(args: Array<String>) {\n    val scanner = Scanner(System.`in`)\n    // Your code here\n}",
+		"cpp":        "#include <iostream>\n\nusing namespace std;\n\nint main() {\n    // Your code here\n    return 0;\n}",
+	}
+	templatesJSON, _ := json.Marshal(templates)
+
+	for _, p := range problems {
+		problem := models.Problem{
+			Title:         p.Title,
+			Description:   p.Description,
+			Difficulty:    p.Difficulty,
+			TimeLimitMs:   p.TimeLimitMs,
+			MemoryLimitMb: p.MemoryLimitMb,
+			Templates:     templatesJSON,
+			Examples:      p.Examples,
+		}
+
+		if err := h.DB.Create(&problem).Error; err != nil {
+			h.Logger.Error("Failed to insert problem", map[string]interface{}{"title": p.Title, "error": err.Error()})
+			continue
+		}
+
+		for _, tc := range p.TestCases {
+			testCase := models.TestCase{
+				ProblemID:      problem.ID,
+				InputData:      tc.Input,
+				ExpectedOutput: tc.ExpectedOutput,
+				IsHidden:       tc.IsHidden,
+			}
+			h.DB.Create(&testCase)
+		}
+	}
+
+	w.WriteHeader(http.StatusOK)
+	w.Write([]byte(`{"message": "Database seeded successfully!"}`))
+}
