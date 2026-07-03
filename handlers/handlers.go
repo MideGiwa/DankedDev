@@ -191,8 +191,21 @@ func (h *Handler) SeedDatabaseHandler(w http.ResponseWriter, r *http.Request) {
 	h.Logger.Info("Starting database seed via API...", nil)
 
 	// Wipe existing data
-	h.DB.Exec("DELETE FROM test_cases")
-	h.DB.Exec("DELETE FROM problems")
+	// Wipe existing data safely by deleting children first
+	if err := h.DB.Exec("DELETE FROM problem_starts").Error; err != nil {
+		h.Logger.Error("Failed to delete problem_starts", map[string]interface{}{"error": err.Error()})
+	}
+	if err := h.DB.Exec("DELETE FROM submissions").Error; err != nil {
+		h.Logger.Error("Failed to delete submissions", map[string]interface{}{"error": err.Error()})
+	}
+	if err := h.DB.Exec("DELETE FROM test_cases").Error; err != nil {
+		h.Logger.Error("Failed to delete test_cases", map[string]interface{}{"error": err.Error()})
+	}
+	if err := h.DB.Exec("DELETE FROM problems").Error; err != nil {
+		h.Logger.Error("Failed to delete problems", map[string]interface{}{"error": err.Error()})
+		http.Error(w, "Failed to wipe old problems", http.StatusInternalServerError)
+		return
+	}
 
 	// Read seed_data.json
 	data, err := os.ReadFile("scripts/seed_data.json")
