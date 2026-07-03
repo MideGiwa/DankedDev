@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -116,6 +117,7 @@ func (p *ExecutorProcessor) ProcessCodeExecution(ctx context.Context, t *asynq.T
 	testCasesPassed := 0
 
 	maxRuntimeMs := 0
+	maxMemoryKb := 0
 	var finalOutput string
 
 	for i, tc := range testCases {
@@ -131,16 +133,26 @@ func (p *ExecutorProcessor) ProcessCodeExecution(ctx context.Context, t *asynq.T
 		}
 
 		memoryFlag := fmt.Sprintf("--memory=%dm", problem.MemoryLimitMb)
+		
+		var wrappedCmd string
+		if len(langConfig.Cmd) > 1 && langConfig.Cmd[0] == "sh" && langConfig.Cmd[1] == "-c" {
+			wrappedCmd = fmt.Sprintf("%s ; EXIT_CODE=$? ; echo __MEMORY__$(cat /sys/fs/cgroup/memory.peak 2>/dev/null || cat /sys/fs/cgroup/memory/memory.max_usage_in_bytes 2>/dev/null) ; exit $EXIT_CODE", langConfig.Cmd[2])
+		} else {
+			wrappedCmd = fmt.Sprintf("%s ; EXIT_CODE=$? ; echo __MEMORY__$(cat /sys/fs/cgroup/memory.peak 2>/dev/null || cat /sys/fs/cgroup/memory/memory.max_usage_in_bytes 2>/dev/null) ; exit $EXIT_CODE", strings.Join(langConfig.Cmd, " "))
+		}
+		
 		dockerArgs := []string{
 			"run", "--rm",
 			"--network=none",
 			"--cpus=0.5",
+			"--user=1000:1000",
+			"--pids-limit=50",
 			memoryFlag,
 			"-v", fmt.Sprintf("%s:/app", tmpDir),
 			"-w", "/app",
 			"-i", langConfig.Image,
+			"sh", "-c", wrappedCmd,
 		}
-		dockerArgs = append(dockerArgs, langConfig.Cmd...)
 
 		// Enforce timeout using Context
 		timeoutCtx, cancel := context.WithTimeout(ctx, time.Duration(problem.TimeLimitMs)*time.Millisecond)
@@ -173,6 +185,26 @@ func (p *ExecutorProcessor) ProcessCodeExecution(ctx context.Context, t *asynq.T
 		stdoutStr := outBuf.String()
 		stderrStr := errBuf.String()
 
+		var memoryKb int
+		lines := strings.Split(stdoutStr, "\n")
+		var cleanStdout []string
+		for _, line := range lines {
+			if strings.HasPrefix(line, "__MEMORY__") {
+				memStr := strings.TrimSpace(strings.TrimPrefix(line, "__MEMORY__"))
+				if memStr != "" {
+					memBytes, _ := strconv.Atoi(memStr)
+					memoryKb = memBytes / 1024
+				}
+			} else {
+				cleanStdout = append(cleanStdout, line)
+			}
+		}
+		stdoutStr = strings.Join(cleanStdout, "\n")
+
+		if memoryKb > maxMemoryKb {
+			maxMemoryKb = memoryKb
+		}
+
 		if err != nil {
 			status := "Runtime Error"
 			if strings.Contains(err.Error(), "killed") {
@@ -186,7 +218,7 @@ func (p *ExecutorProcessor) ProcessCodeExecution(ctx context.Context, t *asynq.T
 					errToReport = err.Error()
 				}
 			}
-			return p.updateAndPublish(ctx, &submission, status, maxRuntimeMs, 0, testCasesPassed, totalTestCases, &stdoutStr, &errToReport, nil)
+			return p.updateAndPublish(ctx, &submission, status, maxRuntimeMs, memoryKb, testCasesPassed, totalTestCases, &stdoutStr, &errToReport, nil)
 		}
 
 		expected := strings.TrimSpace(tc.ExpectedOutput)
@@ -194,14 +226,14 @@ func (p *ExecutorProcessor) ProcessCodeExecution(ctx context.Context, t *asynq.T
 
 		if expected != actual {
 			errMsg := fmt.Sprintf("Failed Test Case #%d\nInput:\n%s\nExpected:\n%s\nGot:\n%s", i+1, tc.InputData, expected, actual)
-			return p.updateAndPublish(ctx, &submission, "Wrong Answer", maxRuntimeMs, 0, testCasesPassed, totalTestCases, &stdoutStr, &errMsg, nil)
+			return p.updateAndPublish(ctx, &submission, "Wrong Answer", maxRuntimeMs, memoryKb, testCasesPassed, totalTestCases, &stdoutStr, &errMsg, nil)
 		}
 		
 		testCasesPassed++
 		finalOutput = stdoutStr
 	}
 
-	return p.updateAndPublish(ctx, &submission, "Accepted", maxRuntimeMs, 0, testCasesPassed, totalTestCases, &finalOutput, nil, nil)
+	return p.updateAndPublish(ctx, &submission, "Accepted", maxRuntimeMs, maxMemoryKb, testCasesPassed, totalTestCases, &finalOutput, nil, nil)
 }
 
 func (p *ExecutorProcessor) updateAndPublish(

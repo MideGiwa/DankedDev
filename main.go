@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"os"
 
@@ -67,6 +68,13 @@ func main() {
 		redisOpt = &redis.Options{Addr: "localhost:6379"}
 	}
 	redisClient := redis.NewClient(redisOpt)
+
+	// Ping Redis to ensure connection is valid
+	if err := redisClient.Ping(context.Background()).Err(); err != nil {
+		logger.Error("Failed to connect to Redis", map[string]interface{}{"error": err.Error()})
+		os.Exit(1)
+	}
+
 
 	// 4. Connect to Asynq (Task Queue)
 	var asynqRedisOpt asynq.RedisConnOpt
